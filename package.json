@@ -1,0 +1,12 @@
+{
+  "name": "html-movie-maker",
+  "version": "1.0.0",
+  "description": "HTML/JSアニメをCDP仮想時間制御でフレーム単位レンダリング → 動画出力",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "puppeteer-core": "^22.0.0"
+  }
+}

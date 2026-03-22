@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HTML Movie Maker</title>
+  <!-- webm-muxer: WebCodecsオフラインレンダリング用 -->
+  <script src="https://cdn.jsdelivr.net/npm/webm-muxer@3/build/webm-muxer.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #1a1a2e; color: #e0e0e0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+    header {
+      background: #16213e; padding: 10px 20px;
+      display: flex; align-items: center; gap: 12px;
+      border-bottom: 1px solid #0f3460; flex-shrink: 0;
+    }
+    header h1 { font-size: 16px; font-weight: 700; color: #e94560; letter-spacing: 1px; }
+    .badge { font-size: 10px; background: #0f3460; padding: 2px 8px; border-radius: 10px; color: #8080b0; }
+    .spacer { flex: 1; }
+    .main { display: flex; flex: 1; overflow: hidden; }
+
+    /* LEFT */
+    .left-panel {
+      width: 280px; min-width: 180px; flex-shrink: 0;
+      display: flex; flex-direction: column;
+      border-right: 1px solid #0f3460; background: #12122a;
+    }
+    .panel-title {
+      padding: 7px 12px; font-size: 10px; color: #6060a0;
+      text-transform: uppercase; letter-spacing: 1px;
+      border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 6px;
+    }
+    .open-area { padding: 12px; border-bottom: 1px solid #0f3460; display: flex; flex-direction: column; gap: 7px; }
+    .repo-path { font-size: 11px; color: #5050a0; word-break: break-all; }
+    .repo-path.loaded { color: #27ae60; }
+    .file-tree { flex: 1; overflow-y: auto; padding: 4px 0; }
+    .file-tree::-webkit-scrollbar { width: 3px; }
+    .file-tree::-webkit-scrollbar-thumb { background: #0f3460; }
+    .tree-item {
+      padding: 3px 10px; font-size: 12px; cursor: pointer;
+      display: flex; align-items: center; gap: 5px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      color: #9090b0; transition: background 0.1s;
+    }
+    .tree-item:hover { background: #1e1e40; }
+    .tree-item.selected { background: #0f3460; color: #fff; }
+    .tree-item.dir { color: #7090d0; font-weight: 500; }
+    .tree-item .name { overflow: hidden; text-overflow: ellipsis; }
+    .tree-item.d1 { padding-left: 22px; } .tree-item.d2 { padding-left: 34px; }
+    .tree-item.d3 { padding-left: 46px; } .tree-item.d4 { padding-left: 58px; }
+    .entry-area { padding: 8px 12px; border-top: 1px solid #0f3460; display: flex; flex-direction: column; gap: 5px; }
+    .entry-area label { font-size: 10px; color: #6060a0; }
+    .asset-log {
+      padding: 6px 12px; border-top: 1px solid #0f3460;
+      max-height: 100px; overflow-y: auto;
+      font-size: 10px; color: #5050a0; line-height: 1.8; font-family: monospace;
+    }
+    .asset-log .ok  { color: #27ae60; }
+    .asset-log .warn{ color: #f39c12; }
+    .asset-log .err { color: #e94560; }
+
+    /* CENTER */
+    .center-panel { width: 360px; min-width: 220px; display: flex; flex-direction: column; border-right: 1px solid #0f3460; }
+    .toolbar {
+      background: #16213e; padding: 7px 10px;
+      display: flex; gap: 5px; flex-wrap: wrap;
+      border-bottom: 1px solid #0f3460; flex-shrink: 0;
+    }
+    button {
+      padding: 5px 11px; border: none; border-radius: 4px;
+      font-size: 11px; cursor: pointer; font-weight: 500;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    button:active { transform: scale(0.97); }
+    button:disabled { opacity: 0.4; cursor: default; }
+    .btn-red    { background: #e94560; color: #fff; }
+    .btn-blue   { background: #0f3460; color: #c0c0e0; }
+    .btn-green  { background: #27ae60; color: #fff; }
+    .btn-orange { background: #e67e22; color: #fff; }
+    .btn-danger { background: #c0392b; color: #fff; }
+
+    #codeEditor {
+      flex: 1; background: #0d1117; color: #c9d1d9; border: none;
+      padding: 12px; font-family: 'Fira Code', 'Consolas', monospace;
+      font-size: 12px; line-height: 1.6; resize: none; outline: none; tab-size: 2;
+    }
+
+    /* RIGHT */
+    .right-panel { flex: 1; display: flex; flex-direction: column; min-width: 300px; }
+    .preview-area { flex: 1; position: relative; overflow: hidden; background: #000; }
+    #previewFrame { width: 100%; height: 100%; border: none; }
+    .overlay-msg {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 10px;
+      color: #303050; pointer-events: none;
+    }
+    .overlay-msg .icon { font-size: 48px; }
+    .overlay-msg p { font-size: 12px; text-align: center; line-height: 1.8; }
+
+    /* RECORD BAR */
+    .record-bar {
+      background: #16213e; padding: 0;
+      border-top: 1px solid #0f3460; flex-shrink: 0;
+    }
+    .mode-tabs { display: flex; }
+    .mode-tab {
+      flex: 1; padding: 7px; font-size: 11px; cursor: pointer;
+      text-align: center; color: #6060a0; border-bottom: 2px solid transparent;
+      transition: all 0.15s; background: none; border-radius: 0;
+    }
+    .mode-tab.active { color: #e94560; border-bottom-color: #e94560; }
+
+    .rec-panel { padding: 8px 10px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .rec-panel label { font-size: 10px; color: #6060a0; display: flex; align-items: center; gap: 4px; }
+    .rec-panel select, .rec-panel input[type="number"] {
+      background: #0f3460; border: 1px solid #1a4080; color: #c0c0e0;
+      padding: 3px 6px; border-radius: 3px; font-size: 11px;
+    }
+    #recordingTimer { font-size: 12px; font-variant-numeric: tabular-nums; color: #e94560; font-weight: 700; min-width: 42px; }
+    #downloadLink { display: none; color: #27ae60; font-size: 12px; font-weight: 700; text-decoration: none; }
+
+    /* PROGRESS */
+    .progress-wrap {
+      padding: 6px 10px; border-top: 1px solid #0f3460;
+      display: none; flex-direction: column; gap: 4px;
+    }
+    .progress-wrap.active { display: flex; }
+    .progress-bar-bg { height: 6px; background: #0f3460; border-radius: 3px; overflow: hidden; }
+    .progress-bar-fill { height: 100%; background: #e94560; border-radius: 3px; width: 0; transition: width 0.1s; }
+    .progress-label { font-size: 10px; color: #6060a0; display: flex; justify-content: space-between; }
+
+    /* STATUS */
+    .status-bar {
+      background: #0f3460; padding: 4px 12px;
+      display: flex; gap: 14px; font-size: 10px; color: #5060a0; flex-shrink: 0;
+    }
+    .sdot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #303060; margin-right: 4px; }
+    .sdot.run { background: #27ae60; animation: pulse 1s infinite; }
+    .sdot.rec { background: #e94560; animation: pulse 0.5s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1}50%{opacity:0.3} }
+
+    /* RESIZE */
+    .resize-h { width: 4px; background: #0f3460; cursor: col-resize; flex-shrink: 0; transition: background 0.15s; }
+    .resize-h:hover { background: #e94560; }
+
+    select { background: #0f3460; border: 1px solid #1a4080; color: #c0c0e0; padding: 4px 7px; border-radius: 4px; font-size: 11px; width: 100%; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>HTML MOVIE MAKER</h1>
+  <span class="badge">v3.0</span>
+  <span class="badge">オフラインレンダリング対応</span>
+  <div class="spacer"></div>
+  <span style="font-size:10px;color:#404060">⌘+Enter = バンドル実行</span>
+</header>
+
+<div class="main">
+
+  <!-- LEFT: File Tree -->
+  <div class="left-panel">
+    <div class="panel-title">📁 リポジトリ</div>
+    <div class="open-area">
+      <button class="btn-red" onclick="openRepo()">📂 フォルダを開く</button>
+      <div class="repo-path" id="repoPath">未選択</div>
+    </div>
+    <div class="panel-title" style="border-top:1px solid #0f3460">ファイルツリー</div>
+    <div class="file-tree" id="fileTree">
+      <div style="padding:12px;font-size:11px;color:#404060">フォルダを開いてください</div>
+    </div>
+    <div class="entry-area">
+      <label>エントリーHTML:</label>
+      <select id="entrySelect" onchange="onEntryChange()"><option value="">-- 選択 --</option></select>
+    </div>
+    <div class="panel-title" style="border-top:1px solid #0f3460">アセットログ</div>
+    <div class="asset-log" id="assetLog">—</div>
+  </div>
+
+  <div class="resize-h" id="rh1"></div>
+
+  <!-- CENTER: Editor -->
+  <div class="center-panel" id="centerPanel">
+    <div class="panel-title">✏️ コードエディター</div>
+    <div class="toolbar">
+      <button class="btn-red" onclick="runCode()">▶ 実行</button>
+      <button class="btn-orange" onclick="bundleAndRun()">⚙ バンドル実行</button>
+      <button class="btn-blue" onclick="reloadFromRepo()">↺ 再読込</button>
+      <button class="btn-blue" onclick="clearPreview()">✕</button>
+    </div>
+    <textarea id="codeEditor" placeholder="フォルダを開いてエントリーHTMLを選択するとコードが表示されます。&#10;&#10;直接HTMLを貼り付けて実行することも可。&#10;&#10;⌘+Enter — バンドル実行"></textarea>
+  </div>
+
+  <div class="resize-h" id="rh2"></div>
+
+  <!-- RIGHT: Preview -->
+  <div class="right-panel">
+    <div class="panel-title">🎬 プレビュー</div>
+    <div class="preview-area" id="previewArea">
+      <iframe id="previewFrame" sandbox="allow-scripts allow-same-origin"></iframe>
+      <div class="overlay-msg" id="overlayMsg">
+        <div class="icon">🎬</div>
+        <p>フォルダを開いてバンドル実行<br>または直接コードを貼り付けて実行</p>
+      </div>
+    </div>
+
+    <!-- Record bar -->
+    <div class="record-bar">
+      <div class="mode-tabs">
+        <button class="mode-tab active" id="tabRealtime" onclick="setMode('realtime')">
+          ⚡ リアルタイム
+        </button>
+        <button class="mode-tab" id="tabOffline" onclick="setMode('offline')">
+          🎞 ブラウザ内
+        </button>
+        <button class="mode-tab" id="tabCdp" onclick="setMode('cdp')">
+          🖥 CDP (完全決定論)
+        </button>
+      </div>
+
+      <!-- Realtime panel -->
+      <div class="rec-panel" id="panelRealtime">
+        <button class="btn-green" id="startRecBtn" onclick="startRealtime()">● 録画</button>
+        <button class="btn-danger" id="stopRecBtn" onclick="stopRealtime()" disabled>■ 停止</button>
+        <span id="recordingTimer"></span>
+        <label>形式:
+          <select id="mimeType" style="width:auto">
+            <option value="video/webm;codecs=vp9">WebM VP9</option>
+            <option value="video/webm;codecs=vp8">WebM VP8</option>
+            <option value="video/webm">WebM</option>
+          </select>
+        </label>
+        <label>FPS: <input type="number" id="rtFps" value="60" min="1" max="120" style="width:46px"></label>
+        <a id="downloadLink">⬇ DL</a>
+      </div>
+
+      <!-- Offline panel -->
+      <div class="rec-panel" id="panelOffline" style="display:none">
+        <button class="btn-orange" id="offlineStartBtn" onclick="startOffline()">▶ レンダリング開始</button>
+        <button class="btn-danger"  id="offlineAbortBtn" onclick="abortOffline()" disabled>■ 中断</button>
+        <label>秒数: <input type="number" id="offlineDur" value="5" min="1" max="300" style="width:46px"></label>
+        <label>FPS: <input type="number" id="offlineFps" value="60" min="1" max="120" style="width:46px"></label>
+        <label>解像度:
+          <select id="offlineRes" style="width:auto">
+            <option value="1920x1080">1920×1080</option>
+            <option value="1280x720" selected>1280×720</option>
+            <option value="854x480">854×480</option>
+            <option value="canvas">Canvasサイズ</option>
+          </select>
+        </label>
+        <label>ビットレート:
+          <select id="offlineBitrate" style="width:auto">
+            <option value="20000000">20 Mbps</option>
+            <option value="8000000" selected>8 Mbps</option>
+            <option value="4000000">4 Mbps</option>
+          </select>
+        </label>
+        <a id="offlineDownloadLink" style="display:none;color:#27ae60;font-size:12px;font-weight:700;text-decoration:none">⬇ DL</a>
+      </div>
+
+      <!-- CDP panel -->
+      <div class="rec-panel" id="panelCdp" style="display:none">
+        <button class="btn-green" id="cdpStartBtn" onclick="startCdp()">▶ サーバーレンダリング</button>
+        <button class="btn-danger" id="cdpAbortBtn" onclick="abortCdp()" disabled>■ 中断</button>
+        <label style="flex-basis:100%">
+          プロジェクトパス:
+          <input type="text" id="cdpProjectPath" placeholder="/Users/yourname/project"
+            style="background:#0f3460;border:1px solid #1a4080;color:#c0c0e0;padding:3px 7px;border-radius:3px;font-size:11px;width:260px;margin-left:4px">
+          <span style="font-size:10px;color:#505070;margin-left:4px">入力するとバンドル不要・資材も自動で読める</span>
+        </label>
+        <label>秒数: <input type="number" id="cdpDur" value="5" min="1" max="300" style="width:46px"></label>
+        <label>FPS: <input type="number" id="cdpFps" value="60" min="1" max="120" style="width:46px"></label>
+        <label>解像度:
+          <select id="cdpRes" style="width:auto">
+            <option value="1920x1080">1920×1080</option>
+            <option value="1280x720" selected>1280×720</option>
+            <option value="854x480">854×480</option>
+          </select>
+        </label>
+        <label>形式:
+          <select id="cdpFormat" style="width:auto">
+            <option value="mp4">MP4 (H.264)</option>
+            <option value="webm">WebM (VP9)</option>
+          </select>
+        </label>
+        <label>Mbps:
+          <select id="cdpBitrate" style="width:auto">
+            <option value="20000000">20</option>
+            <option value="8000000" selected>8</option>
+            <option value="4000000">4</option>
+          </select>
+        </label>
+        <label style="flex-basis:100%;margin-top:4px">
+          開始トリガー (任意):
+          <input type="text" id="cdpTrigger" placeholder="#start, .btn-start, button など"
+            style="background:#0f3460;border:1px solid #1a4080;color:#c0c0e0;padding:3px 7px;border-radius:3px;font-size:11px;width:220px;margin-left:4px">
+          <span style="font-size:10px;color:#505070;margin-left:4px">クリック後に録画開始</span>
+        </label>
+        <a id="cdpDownloadLink" style="display:none;color:#27ae60;font-size:12px;font-weight:700;text-decoration:none">⬇ DL</a>
+      </div>
+
+      <!-- Progress -->
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-bar-bg"><div class="progress-bar-fill" id="progressFill"></div></div>
+        <div class="progress-label">
+          <span id="progressText">0 / 0 フレーム</span>
+          <span id="progressPct">0%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span><span class="sdot" id="sdot"></span><span id="statusText">待機中</span></span>
+      <span>録画: <span id="recDuration">--</span></span>
+      <span>サイズ: <span id="recSize">--</span></span>
+      <span>アセット: <span id="assetCount">0</span>件</span>
+    </div>
+  </div>
+</div>
+
+<script>
+// =========================================================
+//  STATE
+// =========================================================
+let repoDir = null;
+let fileMap = {};
+let assetCache = {};
+let htmlEntries = [];
+let selectedEntry = null;
+let isRunning = false;
+let currentMode = 'realtime';
+
+// =========================================================
+//  MODE SWITCHING
+// =========================================================
+function setMode(mode) {
+  currentMode = mode;
+  document.getElementById('tabRealtime').classList.toggle('active', mode === 'realtime');
+  document.getElementById('tabOffline').classList.toggle('active', mode === 'offline');
+  document.getElementById('tabCdp').classList.toggle('active', mode === 'cdp');
+  document.getElementById('panelRealtime').style.display = mode === 'realtime' ? 'flex' : 'none';
+  document.getElementById('panelOffline').style.display  = mode === 'offline'  ? 'flex' : 'none';
+  document.getElementById('panelCdp').style.display      = mode === 'cdp'      ? 'flex' : 'none';
+
+  if (mode === 'offline' && !window.WebMMuxer)   setStatus('', '⚠ webm-muxer CDNが読み込まれていません');
+  if (mode === 'offline' && !window.VideoEncoder) setStatus('', '⚠ WebCodecs非対応ブラウザ（Chrome推奨）');
+  if (mode === 'cdp') setStatus('', 'サーバー (node server.js) が必要です');
+}
+
+// =========================================================
+//  OPEN REPO
+// =========================================================
+const IGNORE = new Set(['.git','node_modules','.cache','dist','build','__pycache__','.DS_Store']);
+
+async function openRepo() {
+  try { repoDir = await window.showDirectoryPicker({ mode: 'read' }); }
+  catch(e) { if (e.name !== 'AbortError') alert('エラー: ' + e.message); return; }
+
+  fileMap = {}; htmlEntries = []; assetCache = {};
+  document.getElementById('assetLog').innerHTML = '—';
+  document.getElementById('assetCount').textContent = '0';
+  document.getElementById('repoPath').textContent = repoDir.name;
+  document.getElementById('repoPath').className = 'repo-path loaded';
+
+  await scanDir(repoDir, '', 0);
+  renderTree();
+  renderEntrySelect();
+}
+
+async function scanDir(dir, prefix, depth) {
+  if (depth > 6) return;
+  for await (const [name, handle] of dir.entries()) {
+    if (IGNORE.has(name) || (name.startsWith('.') && depth > 0)) continue;
+    const path = prefix ? `${prefix}/${name}` : name;
+    if (handle.kind === 'file') {
+      fileMap[path] = handle;
+      if (/\.html?$/i.test(name)) htmlEntries.push(path);
+    } else {
+      await scanDir(handle, path, depth + 1);
+    }
+  }
+}
+
+function fileIcon(name) {
+  if (/\.html?$/i.test(name)) return '🌐';
+  if (/\.(js|mjs|ts)$/i.test(name)) return '📜';
+  if (/\.css$/i.test(name)) return '🎨';
+  if (/\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(name)) return '🖼';
+  if (/\.(mp3|wav|ogg|aac|flac|m4a)$/i.test(name)) return '🔊';
+  if (/\.(mp4|webm|mov)$/i.test(name)) return '🎥';
+  if (/\.(woff2?|ttf|otf)$/i.test(name)) return '🔤';
+  return '📄';
+}
+
+function renderTree() {
+  const paths = Object.keys(fileMap).sort();
+  const tree = document.getElementById('fileTree');
+  tree.innerHTML = '';
+  const shown = new Set();
+  for (const path of paths) {
+    const parts = path.split('/');
+    for (let i = 0; i < parts.length - 1; i++) {
+      const fp = parts.slice(0, i + 1).join('/');
+      if (!shown.has(fp)) {
+        shown.add(fp);
+        const d = document.createElement('div');
+        d.className = `tree-item dir d${Math.min(i,4)}`;
+        d.innerHTML = `<span>📁</span><span class="name">${parts[i]}</span>`;
+        tree.appendChild(d);
+      }
+    }
+    const name = parts.at(-1);
+    const depth = Math.min(parts.length - 1, 4);
+    const d = document.createElement('div');
+    d.className = `tree-item d${depth}`;
+    d.dataset.path = path;
+    d.innerHTML = `<span>${fileIcon(name)}</span><span class="name">${name}</span>`;
+    d.onclick = () => selectFile(path, d);
+    tree.appendChild(d);
+  }
+}
+
+async function selectFile(path, el) {
+  document.querySelectorAll('.tree-item.selected').forEach(e => e.classList.remove('selected'));
+  el.classList.add('selected');
+  if (/\.(html?|js|mjs|ts|css|json|md|txt)$/i.test(path)) {
+    const t = await readText(path);
+    if (t !== null) document.getElementById('codeEditor').value = t;
+  }
+  if (/\.html?$/i.test(path)) {
+    document.getElementById('entrySelect').value = path;
+    selectedEntry = path;
+  }
+}
+
+function renderEntrySelect() {
+  const sel = document.getElementById('entrySelect');
+  sel.innerHTML = '<option value="">-- 選択 --</option>';
+  for (const p of htmlEntries) {
+    const o = document.createElement('option');
+    o.value = o.textContent = p;
+    sel.appendChild(o);
+  }
+  const auto = htmlEntries.find(p => p === 'index.html' || p.endsWith('/index.html')) || htmlEntries[0];
+  if (auto) { sel.value = auto; onEntryChange(); }
+}
+
+async function onEntryChange() {
+  const path = document.getElementById('entrySelect').value;
+  if (!path) return;
+  selectedEntry = path;
+  const t = await readText(path);
+  if (t !== null) document.getElementById('codeEditor').value = t;
+  document.querySelectorAll('.tree-item.selected').forEach(e => e.classList.remove('selected'));
+  document.querySelector(`.tree-item[data-path="${path}"]`)?.classList.add('selected');
+}
+
+// =========================================================
+//  READ HELPERS
+// =========================================================
+async function readText(path) {
+  const h = fileMap[path]; if (!h) return null;
+  return (await h.getFile()).text();
+}
+async function readBuf(path) {
+  const h = fileMap[path]; if (!h) return null;
+  return (await h.getFile()).arrayBuffer();
+}
+function mime(path) {
+  const ext = path.split('.').pop().toLowerCase();
+  return ({
+    png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', gif:'image/gif',
+    webp:'image/webp', svg:'image/svg+xml', bmp:'image/bmp', ico:'image/x-icon',
+    mp3:'audio/mpeg', wav:'audio/wav', ogg:'audio/ogg', aac:'audio/aac',
+    flac:'audio/flac', m4a:'audio/mp4',
+    mp4:'video/mp4', webm:'video/webm', mov:'video/quicktime',
+    woff:'font/woff', woff2:'font/woff2', ttf:'font/ttf', otf:'font/otf',
+  })[ext] || 'application/octet-stream';
+}
+async function toDataURL(path) {
+  if (assetCache[path]) return assetCache[path];
+  const buf = await readBuf(path); if (!buf) return null;
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
+  return (assetCache[path] = `data:${mime(path)};base64,${b64}`);
+}
+
+// =========================================================
+//  BUNDLER
+// =========================================================
+async function bundleHTML(entryPath, baseHtml) {
+  let html = baseHtml;
+  const baseDir = entryPath ? entryPath.split('/').slice(0, -1).join('/') : '';
+
+  function resolve(src) {
+    if (!src || /^(data:|https?:|\/\/)/.test(src)) return null;
+    const parts = (src.startsWith('/') ? src.slice(1) : (baseDir ? baseDir + '/' + src : src)).split('/');
+    const out = [];
+    for (const p of parts) { if (p === '..') out.pop(); else if (p && p !== '.') out.push(p); }
+    return out.join('/');
+  }
+
+  async function inlineCSS(css, cssBase) {
+    return replaceAsync(css, /url\(["']?([^)"'\s]+)["']?\)/g, async (m, u) => {
+      if (/^(data:|https?:)/.test(u)) return m;
+      const parts = (cssBase ? cssBase + '/' + u : u).split('/');
+      const out = []; for (const p of parts) { if (p === '..') out.pop(); else if (p && p !== '.') out.push(p); }
+      const d = await toDataURL(out.join('/'));
+      return d ? `url("${d}")` : m;
+    });
+  }
+
+  const log = document.getElementById('assetLog');
+  log.innerHTML = '';
+  let ok = 0, fail = 0;
+
+  const add = (cls, msg) => { log.innerHTML += `<span class="${cls}">${msg}</span><br>`; };
+
+  // <script src>
+  html = await replaceAsync(html, /<script([^>]*?)\bsrc=["']([^"']+)["']([^>]*)>/gi,
+    async (m, b1, src, b2) => {
+      const p = resolve(src); if (!p) return m;
+      const t = await readText(p);
+      if (!t) { fail++; add('err', `✗ JS: ${src}`); return m; }
+      ok++; add('ok', `✓ JS: ${src}`);
+      return `<script${b1}${b2}>\n${t}\n<\/script>`;
+    });
+
+  // <link rel=stylesheet>
+  html = await replaceAsync(html, /<link([^>]*?)\bhref=["']([^"']+)["']([^>]*?)>/gi,
+    async (m, b1, href, b2) => {
+      if (!/stylesheet/i.test(b1 + b2)) return m;
+      const p = resolve(href); if (!p) return m;
+      let css = await readText(p);
+      if (!css) { fail++; add('err', `✗ CSS: ${href}`); return m; }
+      const cssBase = p.split('/').slice(0, -1).join('/');
+      css = await inlineCSS(css, cssBase);
+      ok++; add('ok', `✓ CSS: ${href}`);
+      return `<style>\n${css}\n</style>`;
+    });
+
+  // src= on media tags
+  html = await replaceAsync(html, /<(img|audio|video|source|image)\b([^>]*?)\bsrc=["']([^"']+)["']([^>]*?)(\s*\/?>)/gi,
+    async (m, tag, b1, src, b2, close) => {
+      const p = resolve(src); if (!p) return m;
+      const d = await toDataURL(p);
+      if (!d) { fail++; add('err', `✗ ${tag}: ${src}`); return m; }
+      ok++; add('ok', `✓ ${tag}: ${src.split('/').pop()}`);
+      return `<${tag}${b1} src="${d}"${b2}${close}`;
+    });
+
+  // inline url() in style attributes / CSS blocks
+  html = await replaceAsync(html, /url\(["']?(?!data:)([^)"'\s]+)["']?\)/g,
+    async (m, src) => {
+      const p = resolve(src); if (!p) return m;
+      const d = await toDataURL(p);
+      return d ? `url("${d}")` : m;
+    });
+
+  add('', `─ 合計: ${ok}件OK, ${fail}件失敗`);
+  document.getElementById('assetCount').textContent = ok;
+  return html;
+}
+
+// =========================================================
+//  RUN
+// =========================================================
+async function bundleAndRun() {
+  const path = selectedEntry || document.getElementById('entrySelect').value;
+  let html = document.getElementById('codeEditor').value.trim();
+  if (!html && path) html = (await readText(path)) || '';
+  if (!html) { alert('HTMLが空です'); return; }
+  html = await bundleHTML(path, html);
+  injectAndRun(html);
+}
+
+function runCode() {
+  let html = document.getElementById('codeEditor').value.trim();
+  if (!html) return;
+  if (!/<!doctype|<html/i.test(html)) {
+    html = `<!DOCTYPE html><html><head><style>body{margin:0;overflow:hidden;background:#000}</style></head><body>${html}</body></html>`;
+  }
+  injectAndRun(html);
+}
+
+function injectAndRun(html) {
+  const f = document.getElementById('previewFrame');
+  f.src = URL.createObjectURL(new Blob([html], {type:'text/html'}));
+  document.getElementById('overlayMsg').style.display = 'none';
+  isRunning = true;
+  setStatus('run', '実行中');
+}
+
+async function reloadFromRepo() {
+  const path = selectedEntry || document.getElementById('entrySelect').value;
+  if (!path) return;
+  const t = await readText(path);
+  if (t) document.getElementById('codeEditor').value = t;
+}
+
+function clearPreview() {
+  document.getElementById('previewFrame').src = 'about:blank';
+  document.getElementById('overlayMsg').style.display = 'flex';
+  isRunning = false;
+  setStatus('', '待機中');
+}
+
+// =========================================================
+//  REALTIME RECORDING
+// =========================================================
+let mediaRecorder = null, rtChunks = [], rtStart = null, rtTimer = null;
+
+function startRealtime() {
+  if (!isRunning) { alert('先に実行してください'); return; }
+  const f = document.getElementById('previewFrame');
+  let stream;
+  try {
+    const canvas = (f.contentDocument || f.contentWindow.document).querySelector('canvas');
+    if (!canvas) throw new Error('canvas not found');
+    stream = canvas.captureStream(parseInt(document.getElementById('rtFps').value) || 60);
+  } catch(e) {
+    alert('canvasキャプチャ失敗。CSS専用アニメは画面収録をご利用ください。'); return;
+  }
+  const mtype = document.getElementById('mimeType').value;
+  const opts = MediaRecorder.isTypeSupported(mtype) ? {mimeType: mtype} : {};
+  rtChunks = [];
+  mediaRecorder = new MediaRecorder(stream, opts);
+  mediaRecorder.ondataavailable = e => {
+    if (e.data.size > 0) rtChunks.push(e.data);
+    document.getElementById('recSize').textContent = formatBytes(rtChunks.reduce((s,c)=>s+c.size,0));
+  };
+  mediaRecorder.onstop = () => {
+    const blob = new Blob(rtChunks, {type: opts.mimeType || 'video/webm'});
+    const dur = ((Date.now() - rtStart) / 1000).toFixed(1);
+    const link = document.getElementById('downloadLink');
+    link.href = URL.createObjectURL(blob);
+    link.download = `${repoDir?.name || 'animation'}_${Date.now()}.webm`;
+    link.style.display = 'inline';
+    document.getElementById('recDuration').textContent = dur + 's';
+    document.getElementById('recSize').textContent = formatBytes(blob.size);
+    clearInterval(rtTimer);
+    document.getElementById('recordingTimer').textContent = '';
+    setStatus('run', `録画完了 (${dur}s)`);
+  };
+  mediaRecorder.start(100);
+  rtStart = Date.now();
+  document.getElementById('startRecBtn').disabled = true;
+  document.getElementById('stopRecBtn').disabled = false;
+  document.getElementById('downloadLink').style.display = 'none';
+  setStatus('rec', '● 録画中...');
+  rtTimer = setInterval(() => {
+    const s = Math.floor((Date.now() - rtStart) / 1000);
+    document.getElementById('recordingTimer').textContent = `${~~(s/60)}:${(s%60).toString().padStart(2,'0')}`;
+  }, 500);
+}
+
+function stopRealtime() {
+  mediaRecorder?.state !== 'inactive' && mediaRecorder.stop();
+  document.getElementById('startRecBtn').disabled = false;
+  document.getElementById('stopRecBtn').disabled = true;
+}
+
+// =========================================================
+//  OFFLINE RENDERING  (WebCodecs + webm-muxer)
+//  Time control injection: rAF / Date.now / performance.now
+//  / setTimeout / setInterval are all overridden
+// =========================================================
+let offlineAborted = false;
+
+function buildTimeControlScript(fps, width, height) {
+  // injected BEFORE the page's own scripts
+  return `<script>(function(){
+var __t=0,__dt=${1000/fps},__rq=[],__tmr=[],__tid=0;
+// Override time
+Date.now=function(){return Math.round(__t);};
+performance.now=function(){return __t;};
+// Override RAF
+window.requestAnimationFrame=function(cb){__rq.push(cb);return __rq.length;};
+window.cancelAnimationFrame=function(id){if(__rq[id-1])__rq[id-1]=null;};
+// Override timers
+window.setTimeout=function(fn,d){var id=++__tid;__tmr.push({id:id,fn:fn,at:__t+(d||0),rep:false});return id;};
+window.setInterval=function(fn,d){var id=++__tid;__tmr.push({id:id,fn:fn,at:__t+(d||0),d:d,rep:true});return id;};
+window.clearTimeout=window.clearInterval=function(id){__tmr=__tmr.filter(function(t){return t.id!==id;});};
+// Override window size
+Object.defineProperty(window,'innerWidth',{get:function(){return ${width};}});
+Object.defineProperty(window,'innerHeight',{get:function(){return ${height};}});
+// Step function called from parent
+window.__step=function(){
+  __t+=__dt;
+  var cbs=__rq.splice(0);
+  for(var i=0;i<cbs.length;i++){if(cbs[i])cbs[i](__t);}
+  var now=__t;
+  __tmr=__tmr.filter(function(t){
+    if(t.at<=now){t.fn();if(t.rep){t.at+=t.d;return true;}return false;}
+    return true;
+  });
+};
+}());<\/script>`;
+}
+
+function injectTimeControl(html, fps, w, h) {
+  const script = buildTimeControlScript(fps, w, h);
+  if (/<head>/i.test(html)) return html.replace(/<head>/i, '<head>' + script);
+  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/, m => m + '<head>' + script + '</head>');
+  return script + html;
+}
+
+async function startOffline() {
+  if (!window.WebMMuxer) { alert('webm-muxer が読み込まれていません。ネット接続を確認してください。'); return; }
+  if (!window.VideoEncoder) { alert('WebCodecs APIがこのブラウザでは使えません。Chrome 94+ を使用してください。'); return; }
+
+  // Get bundled HTML
+  const path = selectedEntry || document.getElementById('entrySelect').value;
+  let html = document.getElementById('codeEditor').value.trim();
+  if (!html && path) html = (await readText(path)) || '';
+  if (!html) { alert('HTMLが空です'); return; }
+  html = await bundleHTML(path, html);
+
+  const fps      = parseInt(document.getElementById('offlineFps').value) || 60;
+  const duration = parseFloat(document.getElementById('offlineDur').value) || 5;
+  const bitrate  = parseInt(document.getElementById('offlineBitrate').value) || 8_000_000;
+  const resVal   = document.getElementById('offlineRes').value;
+
+  const totalFrames = Math.round(fps * duration);
+
+  // Determine output resolution
+  let outW = 1280, outH = 720;
+  if (resVal !== 'canvas') {
+    [outW, outH] = resVal.split('x').map(Number);
+  }
+
+  const controlled = injectTimeControl(html, fps, outW, outH);
+
+  // UI
+  offlineAborted = false;
+  document.getElementById('offlineStartBtn').disabled = true;
+  document.getElementById('offlineAbortBtn').disabled = false;
+  document.getElementById('offlineDownloadLink').style.display = 'none';
+  setProgress(0, totalFrames);
+  document.getElementById('progressWrap').classList.add('active');
+  setStatus('rec', 'オフラインレンダリング中...');
+
+  try {
+    const buffer = await renderOffline(controlled, fps, totalFrames, outW, outH, bitrate, resVal === 'canvas');
+    if (offlineAborted) return;
+
+    const blob = new Blob([buffer], {type: 'video/webm'});
+    const link = document.getElementById('offlineDownloadLink');
+    link.href = URL.createObjectURL(blob);
+    link.download = `${repoDir?.name || 'offline'}_${fps}fps_${Date.now()}.webm`;
+    link.textContent = `⬇ DL (${formatBytes(blob.size)})`;
+    link.style.display = 'inline';
+    document.getElementById('recDuration').textContent = duration + 's';
+    document.getElementById('recSize').textContent = formatBytes(blob.size);
+    setStatus('run', `✓ レンダリング完了 (${totalFrames}フレーム)`);
+  } catch(e) {
+    if (!offlineAborted) { alert('レンダリングエラー: ' + e.message); console.error(e); }
+    setStatus('', 'エラー');
+  } finally {
+    document.getElementById('offlineStartBtn').disabled = false;
+    document.getElementById('offlineAbortBtn').disabled = true;
+    document.getElementById('progressWrap').classList.remove('active');
+  }
+}
+
+function abortOffline() {
+  offlineAborted = true;
+  document.getElementById('offlineStartBtn').disabled = false;
+  document.getElementById('offlineAbortBtn').disabled = true;
+  document.getElementById('progressWrap').classList.remove('active');
+  setStatus('', '中断');
+}
+
+async function renderOffline(html, fps, totalFrames, outW, outH, bitrate, useCanvasSize) {
+  const frame = document.getElementById('previewFrame');
+  const blob = new Blob([html], {type:'text/html'});
+  frame.src = URL.createObjectURL(blob);
+  document.getElementById('overlayMsg').style.display = 'none';
+  isRunning = true;
+
+  // Wait for load
+  await new Promise(resolve => {
+    frame.onload = resolve;
+    setTimeout(resolve, 5000);
+  });
+  await sleep(300);
+
+  const iwin = frame.contentWindow;
+  const idoc = frame.contentDocument || iwin.document;
+
+  // Find canvas
+  let canvas = null;
+  for (let i = 0; i < 30; i++) {
+    canvas = idoc.querySelector('canvas');
+    if (canvas && canvas.width > 0 && canvas.height > 0) break;
+    // Run a few steps to let the canvas be created
+    iwin.__step?.();
+    await sleep(50);
+  }
+
+  if (!canvas) throw new Error('canvasが見つかりません。HTMLにcanvas要素が必要です。');
+  if (!iwin.__step) throw new Error('時間制御スクリプトの注入に失敗しました。');
+
+  // If using canvas size, update the actual dimensions
+  const w = useCanvasSize ? canvas.width  : outW;
+  const h = useCanvasSize ? canvas.height : outH;
+
+  // Warm-up: run a few frames so the scene initializes
+  for (let i = 0; i < 10; i++) { iwin.__step(); await tick(); }
+
+  // Setup WebCodecs + webm-muxer
+  const { Muxer, ArrayBufferTarget } = window.WebMMuxer;
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({
+    target,
+    video: { codec: 'V_VP9', width: w, height: h },
+    firstTimestampBehavior: 'offset',
+  });
+
+  let encError = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: e => { encError = e; },
+  });
+
+  encoder.configure({
+    codec: 'vp09.00.10.08',
+    width: w, height: h,
+    bitrate,
+    framerate: fps,
+    latencyMode: 'quality',
+  });
+
+  // Render frame by frame
+  for (let f = 0; f < totalFrames; f++) {
+    if (offlineAborted) { encoder.close(); throw new Error('aborted'); }
+    if (encError) throw encError;
+
+    iwin.__step();
+    await tick();  // yield to browser paint
+
+    const vf = new VideoFrame(canvas, {
+      timestamp: Math.round(f * 1_000_000 / fps),
+      duration:  Math.round(1_000_000 / fps),
+    });
+    encoder.encode(vf, { keyFrame: f % (fps * 2) === 0 });
+    vf.close();
+
+    setProgress(f + 1, totalFrames);
+    if (f % 15 === 0) await sleep(0);  // keep UI responsive
+  }
+
+  await encoder.flush();
+  muxer.finalize();
+  return target.buffer;
+}
+
+// =========================================================
+//  UTILS
+// =========================================================
+const tick  = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function replaceAsync(str, re, fn) {
+  const promises = [];
+  str.replace(re, (m, ...a) => { promises.push(fn(m, ...a)); });
+  const results = await Promise.all(promises);
+  let i = 0;
+  return str.replace(re, () => results[i++]);
+}
+
+function formatBytes(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1024**2) return (b/1024).toFixed(1) + ' KB';
+  return (b/1024**2).toFixed(2) + ' MB';
+}
+
+function setStatus(state, text) {
+  const d = document.getElementById('sdot');
+  d.className = 'sdot' + (state === 'run' ? ' run' : state === 'rec' ? ' rec' : '');
+  document.getElementById('statusText').textContent = text;
+}
+
+function setProgress(cur, total) {
+  const pct = total > 0 ? Math.round(cur / total * 100) : 0;
+  document.getElementById('progressFill').style.width = pct + '%';
+  document.getElementById('progressText').textContent = `${cur} / ${total} フレーム`;
+  document.getElementById('progressPct').textContent  = pct + '%';
+}
+
+// =========================================================
+//  KEYBOARD
+// =========================================================
+document.getElementById('codeEditor').addEventListener('keydown', e => {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const t = e.target, s = t.selectionStart;
+    t.value = t.value.slice(0, s) + '  ' + t.value.slice(t.selectionEnd);
+    t.selectionStart = t.selectionEnd = s + 2;
+  }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault(); bundleAndRun();
+  }
+});
+
+// =========================================================
+//  RESIZE HANDLES
+// =========================================================
+function makeResizable(hid, targetEl) {
+  const h = document.getElementById(hid);
+  let drag = false;
+  h.addEventListener('mousedown', () => { drag = true; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none'; });
+  document.addEventListener('mousemove', e => {
+    if (!drag) return;
+    const r = targetEl.getBoundingClientRect();
+    const w = e.clientX - r.left;
+    if (w > 150 && w < 700) targetEl.style.width = w + 'px';
+  });
+  document.addEventListener('mouseup', () => { drag = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; });
+}
+makeResizable('rh1', document.querySelector('.left-panel'));
+makeResizable('rh2', document.getElementById('centerPanel'));
+
+// =========================================================
+//  CDP サーバーレンダリング
+//  node server.js が localhost:3000 で動いている必要あり
+// =========================================================
+let cdpAbortController = null;
+
+async function startCdp() {
+  const entryPath  = selectedEntry || document.getElementById('entrySelect').value;
+  const projectPath = document.getElementById('cdpProjectPath').value.trim();
+
+  // projectPath が指定されている場合はサーバーが直接ファイルを読むので HTML 不要
+  let html = '';
+  if (!projectPath) {
+    html = document.getElementById('codeEditor').value.trim();
+    if (!html && entryPath) html = (await readText(entryPath)) || '';
+    if (!html) { alert('HTMLが空です。\nプロジェクトパスを入力するか、コードエディタにHTMLを貼り付けてください。'); return; }
+    html = await bundleHTML(entryPath, html);
+  }
+
+  const fps     = parseInt(document.getElementById('cdpFps').value) || 60;
+  const dur     = parseFloat(document.getElementById('cdpDur').value) || 5;
+  const [w, h]  = document.getElementById('cdpRes').value.split('x').map(Number);
+  const bitrate = parseInt(document.getElementById('cdpBitrate').value) || 8_000_000;
+  const format  = document.getElementById('cdpFormat').value;
+  const trigger = document.getElementById('cdpTrigger').value.trim();
+
+  document.getElementById('cdpStartBtn').disabled = true;
+  document.getElementById('cdpAbortBtn').disabled = false;
+  document.getElementById('cdpDownloadLink').style.display = 'none';
+  document.getElementById('progressWrap').classList.add('active');
+  setStatus('rec', 'CDPレンダリング中...');
+
+  cdpAbortController = new AbortController();
+
+  try {
+    const resp = await fetch('/render', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html, fps, duration: dur, width: w, height: h, bitrate, format, trigger, projectPath }),
+      signal: cdpAbortController.signal,
+    });
+
+    if (!resp.ok) throw new Error(`サーバーエラー: ${resp.status}`);
+
+    // SSE ストリームを読む
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const msg = JSON.parse(line.slice(6));
+        handleCdpMessage(msg, fps, dur);
+      }
+    }
+  } catch(e) {
+    if (e.name !== 'AbortError') {
+      alert('エラー: ' + e.message + '\n\nサーバーが起動しているか確認してください:\n  node server.js');
+      setStatus('', 'エラー');
+    } else {
+      setStatus('', '中断');
+    }
+  } finally {
+    document.getElementById('cdpStartBtn').disabled = false;
+    document.getElementById('cdpAbortBtn').disabled = true;
+    document.getElementById('progressWrap').classList.remove('active');
+  }
+}
+
+function handleCdpMessage(msg, fps, dur) {
+  switch (msg.type) {
+    case 'start':
+      setProgress(0, msg.totalFrames);
+      setStatus('rec', `レンダリング中 (${msg.totalFrames}フレーム)`);
+      break;
+    case 'progress':
+      setProgress(msg.frame, msg.total);
+      break;
+    case 'encoding':
+      setStatus('rec', msg.message);
+      document.getElementById('progressText').textContent = 'エンコード中...';
+      break;
+    case 'done': {
+      const audioLabel = msg.hasAudio ? ' 🔊' : '';
+      setStatus('run', `✓ 完了 (${formatBytes(msg.size)})${audioLabel}`);
+      document.getElementById('recDuration').textContent = dur + 's';
+      document.getElementById('recSize').textContent = formatBytes(msg.size);
+      const link = document.getElementById('cdpDownloadLink');
+      link.href = msg.downloadUrl;
+      link.textContent = `⬇ DL (${formatBytes(msg.size)})`;
+      link.style.display = 'inline';
+      if (msg.desktopPath) {
+        const p = msg.desktopPath.split('/').pop();
+        setStatus('run', `✓ 完了 (${formatBytes(msg.size)})${audioLabel} → Desktop/${p}`);
+      }
+      setProgress(1, 1);
+      break;
+    }
+    case 'error':
+      alert('サーバーエラー: ' + msg.message);
+      setStatus('', 'エラー');
+      break;
+  }
+}
+
+function abortCdp() {
+  cdpAbortController?.abort();
+}
+</script>
+</body>
+</html>
