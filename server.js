@@ -66,6 +66,8 @@ function checkFfmpeg() {
 // ─────────────────────────────────────────────
 const TIME_CONTROL_SCRIPT = `(function(){
   var __t = 0, __dt = 1000/60, __rq = [], __tmr = [], __tid = 0;
+  var __videos = []; // {el, startTime(ms)}
+
   window.__ctrl = {
     setFps: function(fps) { __dt = 1000/fps; },
     step: function() {
@@ -78,8 +80,46 @@ const TIME_CONTROL_SCRIPT = `(function(){
         return true;
       });
     },
+    // 仮想時間に合わせて全 <video> の currentTime を更新し、seeked を待つ
+    syncVideos: function() {
+      return Promise.all(__videos.map(function(v) {
+        var vt = (__t - v.startTime) / 1000;
+        if (vt < 0) vt = 0;
+        // ループ対応
+        if (v.el.loop && v.el.duration && isFinite(v.el.duration) && vt > v.el.duration) {
+          vt = vt % v.el.duration;
+        }
+        if (Math.abs(v.el.currentTime - vt) < 0.0001) return Promise.resolve();
+        return new Promise(function(resolve) {
+          var done = false;
+          var finish = function() {
+            if (done) return; done = true;
+            v.el.removeEventListener('seeked', finish);
+            v.el.removeEventListener('error', finish);
+            resolve();
+          };
+          v.el.addEventListener('seeked', finish);
+          v.el.addEventListener('error', finish);
+          v.el.currentTime = vt;
+          // フォールバック: 200ms 待っても seeked が来なければ続行
+          setTimeout(finish, 200);
+        });
+      }));
+    },
     getTime: function() { return __t; },
   };
+
+  // <video>.play() を乗っ取り: 自動再生を止めて仮想時間で制御
+  var _origVideoPlay = HTMLVideoElement.prototype.play;
+  HTMLVideoElement.prototype.play = function() {
+    var el = this;
+    var already = __videos.some(function(v) { return v.el === el; });
+    if (!already) __videos.push({ el: el, startTime: __t });
+    // 実際には再生させない（currentTime は syncVideos で制御）
+    return Promise.resolve();
+  };
+  HTMLVideoElement.prototype.pause = function() {};
+
   window.requestAnimationFrame = function(cb) { __rq.push(cb); return __rq.length; };
   window.cancelAnimationFrame = function(id) { if (__rq[id-1]) __rq[id-1] = null; };
   Date.now = function() { return Math.round(__t); };
@@ -114,13 +154,16 @@ const AUDIO_CAPTURE_SCRIPT = `<script>(function(){
   }
   FakeAudio.prototype.play = function() {
     this.paused = false;
-    window.__audioLog.push({
+    var entry = {
       src: this.src,
       startTime: (window.__ctrl ? window.__ctrl.getTime() : 0) / 1000,
       loop:   this.loop,
       volume: this.volume,
       offset: this.currentTime,
-    });
+      endTime: null,  // null = 最後まで再生
+    };
+    window.__audioLog.push(entry);
+    this._currentEntry = entry;
     var self = this;
     // canplaythrough / loadeddata イベントを即時発火して初期化コードを通す
     ['canplaythrough','loadeddata','loadedmetadata'].forEach(function(t) {
@@ -129,7 +172,13 @@ const AUDIO_CAPTURE_SCRIPT = `<script>(function(){
     });
     return Promise.resolve();
   };
-  FakeAudio.prototype.pause = function() { this.paused = true; };
+  FakeAudio.prototype.pause = function() {
+    this.paused = true;
+    if (this._currentEntry) {
+      this._currentEntry.endTime = (window.__ctrl ? window.__ctrl.getTime() : 0) / 1000;
+      this._currentEntry = null;
+    }
+  };
   FakeAudio.prototype.load  = function() {};
   FakeAudio.prototype.addEventListener = function(type, fn) {
     (this._listeners[type] = this._listeners[type] || []).push(fn);
@@ -144,16 +193,24 @@ const AUDIO_CAPTURE_SCRIPT = `<script>(function(){
   // ── <audio> 要素の play() の乗っ取り ──
   var _origPlay = HTMLAudioElement.prototype.play;
   HTMLAudioElement.prototype.play = function() {
-    window.__audioLog.push({
+    var entry = {
       src: this.src || this.currentSrc || this.getAttribute('src') || '',
       startTime: (window.__ctrl ? window.__ctrl.getTime() : 0) / 1000,
       loop:   this.loop,
       volume: this.volume,
       offset: this.currentTime,
-    });
+      endTime: null,
+    };
+    window.__audioLog.push(entry);
+    this._currentEntry = entry;
     return Promise.resolve();
   };
-  HTMLAudioElement.prototype.pause = function() {};
+  HTMLAudioElement.prototype.pause = function() {
+    if (this._currentEntry) {
+      this._currentEntry.endTime = (window.__ctrl ? window.__ctrl.getTime() : 0) / 1000;
+      this._currentEntry = null;
+    }
+  };
 
 }());<\/script>`;
 
@@ -273,9 +330,13 @@ async function mixAudioFfmpeg(audioLog, projectPath, duration, tmpDir) {
   for (let i = 0; i < tracks.length; i++) {
     const tr      = tracks[i];
     const delayMs = Math.round(Math.max(0, tr.startTime || 0) * 1000);
-    const vol     = (tr.volume != null && tr.volume > 0) ? tr.volume : 1.0; // volume=0は後でfadeInする想定なので1.0扱い
+    const vol     = (tr.volume != null && tr.volume > 0) ? tr.volume : 1.0;
     const tag     = `a${i}`;
-    filter += `[${i}:a]adelay=${delayMs}|${delayMs},atrim=duration=${duration},volume=${vol}[${tag}];`;
+    // endTime が記録されている場合は再生時間をそこで打ち切る
+    const playDuration = (tr.endTime != null)
+      ? Math.max(0, tr.endTime - (tr.startTime || 0))
+      : duration;
+    filter += `[${i}:a]adelay=${delayMs}|${delayMs},atrim=duration=${playDuration},volume=${vol}[${tag}];`;
     streams.push(`[${tag}]`);
   }
   filter += `${streams.join('')}amix=inputs=${tracks.length}:normalize=0[aout]`;
@@ -431,6 +492,8 @@ app.post('/render', async (req, res) => {
     // マシン速度に完全非依存・フレーム落ちなし
     for (let f = 0; f < totalFrames; f++) {
       await page.evaluate(() => window.__ctrl.step());
+      // <video> 要素の currentTime を仮想時間に同期してから撮影
+      await page.evaluate(() => window.__ctrl.syncVideos());
 
       const png = await page.screenshot({
         type: 'png',
